@@ -69,6 +69,20 @@ def test_skill_covers_h1_dry_run_and_h3_auto_viewer():
         assert needle in viewer, needle
 
 
+def test_skill_puts_the_viewer_link_first_and_explains_the_sidebar():
+    skill = read("src/linercad/skill/SKILL.md")
+    assert "第一行" in skill
+    assert "所有 Agent" in skill
+    assert "viewer.port" in skill
+    assert "In-App Sidebar" in skill
+    viewer = read("src/linercad/skill/pages/viewer.md")
+    assert "首次交付回复" in viewer
+    assert "viewer.port" in viewer
+    assert "In-App Sidebar" in viewer
+    assert "X-Frame-Options" in viewer
+    assert "不要声称" in viewer
+
+
 def test_skill_checks_page_documents_e1_finding_fields():
     page = read("src/linercad/skill/pages/checks.md")
     for needle in (

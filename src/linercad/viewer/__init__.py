@@ -1248,7 +1248,7 @@ def _viewer_lock(dir):
 def autostart(dir, disabled=False, open_browser=None, *, ensure=False):
     """After a successful build / edit: make sure a Viewer runs and open it once.
 
-    Returns ``{"url", "pid", "started", "opened", "reused"}``; None when suppressed.
+    Returns ``{"url", "port", "pid", "started", "opened", "reused"}``; None when suppressed.
     ``ensure=True`` (--ensure-viewer) overrides ``LCAD_NO_VIEW`` / ``LCAD_NO_VIEWER`` / ``CI`` and
     keeps browser auto-open off by default. An already running Viewer is reused without a new tab.
     """
@@ -1264,6 +1264,7 @@ def autostart(dir, disabled=False, open_browser=None, *, ensure=False):
             if running is not None:
                 return {
                     "url": running["url"],
+                    "port": int(running["port"]),
                     "pid": int(running["pid"]),
                     "started": running.get("started"),
                     "opened": False,
@@ -1325,12 +1326,13 @@ def autostart(dir, disabled=False, open_browser=None, *, ensure=False):
                 _clear_state(dir)
                 return {
                     "url": None,
+                    "port": None,
                     "opened": False,
                     "error": _log_tail(dir) or "Viewer 后台进程启动失败",
                 }
             url = state["url"]
     except Exception as e:  # noqa: BLE001 - a Viewer failure must not fail the build/edit
-        return {"url": None, "opened": False, "error": f"{type(e).__name__}: {e}"}
+        return {"url": None, "port": None, "opened": False, "error": f"{type(e).__name__}: {e}"}
     opened = False
     if open_browser:
         try:
@@ -1341,6 +1343,7 @@ def autostart(dir, disabled=False, open_browser=None, *, ensure=False):
             opened = False
     return {
         "url": url,
+        "port": int(state["port"]),
         "pid": int(state["pid"]),
         "started": state.get("started"),
         "opened": opened,

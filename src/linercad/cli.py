@@ -262,7 +262,12 @@ def _run(args, parser) -> int:
             else:
                 state = autostart(d, disabled=no_view)
         except Exception as e:  # noqa: BLE001 - a Viewer problem must not fail the transaction
-            state = {"url": None, "opened": False, "error": f"{type(e).__name__}: {e}"}
+            state = {
+                "url": None,
+                "port": None,
+                "opened": False,
+                "error": f"{type(e).__name__}: {e}",
+            }
         if state is not None:
             out["viewer"] = state
     emit(out)
