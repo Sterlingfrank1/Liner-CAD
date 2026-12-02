@@ -17,6 +17,7 @@ Liner-CAD 本身不是 Agent。推理、理解需求、写代码交给宿主 Cod
 
 - **Viewer 流程闭环（R1–R8）：** `lcad build` / `edit` 支持 `--ensure-viewer`（覆盖 `LCAD_NO_VIEW` 与 `CI`）及 `--no-viewer`，默认端口被占自动回退空闲端口；左右检查器可拖宽、双击复位、双侧折叠并自适应窄屏断点；画布改为左键两态框选（L→R 全包含 / R→L 相交）、右键/中键/`Space` 平移；`Viewer.select` 上限 50 且 `lcad context "@sel"` 超 10 条返回摘要；标题栏 16 格（含空格）可点选；支持按 DXF/PDF/PNG（含外部图片打 zip）无副作用下载产物。
 - **项目级模板与保存前自检（R9–R12）：** 通过 `linercad.project.toml` 确立项目根解析链（`--project` > `LCAD_PROJECT_ROOT` > 向上找 marker > `cwd.parent`，绝不建在图纸目录内）及查找优先级（项目 > 用户 > 内置范例）；`lcad template save` 自动过滤语义操作固化为 `baseline.actions.jsonl` 并校验 `model_hash`，保存前执行有界参数 min/max 边界探测（`--force-probe-fail` / `--no-probe`），`template list` 与 `init --from` 附带来源 `trust` 提示。
+- **Viewer 交付门禁（所有 Agent）：** 首次交付的 `build --png --ensure-viewer` / `edit ... --ensure-viewer` 在 JSON 返回 `viewer: {url, port, pid, ...}`；Skill 要求 Agent 在回复第一行给出 `[Viewer：<url>](<url>)（端口 <port>）`，`viewer.url` 为空即视为未交付。
 - **表格样式脚本化与标题栏 PNG Logo（R13–R15）：** `Cell.set()` / `Table.set()` 支持字高（`text_height`/`font_size`）、对齐（`align`）、换行（`wrap`）、粗体（`bold`）、列宽（`cols`/`col_widths`）、行高与外框线宽（`border_width`）；新增 GB 守护规则 `title_style_gb`、`table_style_gb` 与标题栏 `table_overflow`；支持 `d.logo()` 在标题栏格内嵌 PNG Logo、四端同步输出及 `logo_external_ref` 提示。
 
 ## v0.1.2 新增

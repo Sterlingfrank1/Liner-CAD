@@ -1,14 +1,26 @@
 # Viewer：用户在浏览器里看图、点选、试参数
 
-用户可能开着 `lcad view`（浏览器里看图、点选、拖参数滑块）；画完后 Viewer 也会被自动打开。
+用户可能开着 `lcad view`（浏览器里看图、点选、拖参数滑块）；画完后 Viewer 也会被自动拉起。
 
 ## 自动打开与关闭（H3 / R1 / R2）
 
-- 图纸目录**第一次** `build` / `edit` 成功后，若没有运行中的 Viewer，harness 会在后台起一个并打开浏览器一次；命令 JSON 带 `viewer: {url, pid, started, opened, reused}`，打不开浏览器时把 `url` 告诉用户即可。已在运行则只刷新页面、不新开标签（`reused: true`、`opened: false`）。
-- **静默拉起（推荐）**：`lcad build --ensure-viewer` / `lcad edit ... --ensure-viewer` 静默起后台守护进程、**不弹系统浏览器**（`opened: false`），且显式覆盖 `LCAD_NO_VIEW=1`、`LCAD_NO_VIEWER=1` 与 `CI`；把返回的 `viewer.url` 放进回复里即可。
+- 图纸目录**第一次** `build` / `edit` 成功后，若没有运行中的 Viewer，harness 会在后台起一个并打开浏览器一次；命令 JSON 带 `viewer: {url, port, pid, started, opened, reused}`，打不开浏览器时把 `url` 和 `port` 告诉用户即可。已在运行则只刷新页面、不新开标签（`reused: true`、`opened: false`）。
+- **静默拉起（推荐）**：`lcad build --ensure-viewer` / `lcad edit ... --ensure-viewer` 静默起后台守护进程、**不弹系统浏览器**（`opened: false`），且显式覆盖 `LCAD_NO_VIEW=1`、`LCAD_NO_VIEWER=1` 与 `CI`；把返回的 `viewer.url` 和 `viewer.port` 放到回复第一行。
 - **关闭**：本次命令加 `--no-viewer` / `--no-view`（与 `--ensure-viewer` 互斥），或设置 `LCAD_NO_VIEW=1` / `LCAD_NO_VIEWER=1`，CI 环境默认关。后台 Viewer 在空闲超时（默认 30 分钟，`LCAD_VIEW_IDLE_TIMEOUT` 秒）后自退，并删除状态文件。
 - **端口回退**：`lcad view` 默认绑定 `8765`，若被占用自动回退到随机空闲端口并把真实端口写入 `.linercad/viewer.json`；显式传 `--port <N>` 且被占用时直接报错退出（`error.code == "viewer_bind"`）。
 - 状态在 `.linercad/viewer.json`（pid / port / url / started），只是本地状态，不要提交或手改。
+
+## 首次交付回复（所有 Agent）
+
+- 首次交付轮必须已经跑过 `--ensure-viewer`，回复**第一行**固定为：`[Viewer：http://127.0.0.1:<port>/](http://127.0.0.1:<port>/)（端口 <port>）`，其中 `<port>` 取本次 JSON 的 `viewer.port`，URL 取 `viewer.url`。
+- `viewer.url` 为空 / 缺失 = 没交付：按 `viewer.error` 修好 Viewer 再回复，不要静默省略，也不要用系统浏览器或 `Start-Process` 冒充“已打开”。
+- 已在运行的 Viewer 会复用同一 URL（`reused: true`）；后续轮次沿用同一行，不要换端口。
+
+## 打开位置（桌面版侧边栏 vs 系统浏览器）
+
+- **DSH 桌面版**：右侧边栏 Browser 用 Electron `webview`，能直接显示 Viewer；聊天里的 HTTP(S) 链接默认在 **In-App Sidebar** 打开（Settings → General → Open chat links in）。用户点一次后 tab 常驻，页面每秒轮询 `/api/state`，Viewer 不会空闲退出；后续 `build` / `edit` 在同一条 URL 上自动刷新。这是交付轮的默认交互：Agent 把链接放在回复第一行，不要要求用户复制端口或切到系统浏览器。
+- **DSH Web / 普通浏览器**：侧边栏是 `iframe`，而 Viewer 发送 `X-Frame-Options: DENY` 与 `frame-ancestors 'none'`，会被浏览器拒绝；这种情况直接用系统浏览器打开链接，不要试图嵌进侧边栏、Document Preview 或聊天里的 HTML。
+- **Agent 的边界**：skill 只能要求“第一行给链接”；打开侧边栏是客户端动作。没有宿主提供的 `open_url` 类工具时，**不要用系统命令模拟点击或打开浏览器，也不要声称“已自动打开”**——只给链接并请用户点一次。用户点选后用 `lcad context "@sel"` 读取。
 
 ## 选择同步到对话（H4 / R4 / R5）
 
