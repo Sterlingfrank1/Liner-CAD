@@ -26,7 +26,7 @@ Liner-CAD v0.1：通用 2D 工程图 **Harness 层**（包 `linercad`，命令�
 ## 开发约定
 
 - 环境：`uv` 管理；核心依赖保持最少（ezdxf 为主）。3D（build123d）只作可选依赖 `linercad[3d]` 和开发期工具。
-- TDD：先写失败的测试，再实现。开 PR 前 `uv run pytest` 和 `uv run ruff check` 必须全绿。
+- TDD：先写失败的测试，再实现。Windows 测试以本地为主，开 PR 前本地必跑 `uv run pytest` 和 `uv run ruff check` 且必须全绿；远端 CI 只跑 Ubuntu 三项（`lint` / `test (ubuntu-latest, 3.11)` / `test-3d`）。
 - 分支 `mN/<card-slug>`，一张卡片一个 PR，squash 合并。main 只经 PR 改动，不 force-push。
 - 测试和验收在临时目录里建图纸仓库，**不得**在本开发仓库里产生图纸 commit。
 - 渲染图、DXF 等产物不入库；golden 基准和验收证据例外，且保持小。
