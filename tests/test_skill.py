@@ -180,3 +180,69 @@ def test_skill_documents_project_templates_and_trust():
         "当前用户模板",
     ):
         assert needle in api_page, needle
+
+
+def test_skill_family_cards_are_optional_references_not_a_gate():
+    text = (resources.files("linercad") / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    assert len(text.splitlines()) <= 120
+    used = set(re.findall(r"lcad ([a-z]+)", text))
+    assert used and used <= set(COMMANDS), used - set(COMMANDS)
+
+    for forbidden in ("那 1 张", "禁止遍读"):
+        assert forbidden not in text, forbidden
+
+    for needle in (
+        "不是开工前必须归类的门禁",
+        "0 张",
+        "多张",
+        "跨族",
+        "组合参考",
+        "没有对应卡片",
+        "齿轮",
+        "弹簧",
+        "钣金",
+        "焊接件",
+        "lcad skill api",
+        "不要硬套",
+        "不要停下来询问",
+        "以零件实际形状和用户要求为准",
+        "冲突",
+        "lcad skill 3d",
+    ):
+        assert needle in text, needle
+
+    # Regression guard: keep table/raw_add and template coordinate docs.
+    for kept in (
+        "d.table(",
+        "d.raw_add(",
+        'd.template["frame"]',
+        'd.template["title_block"]',
+    ):
+        assert kept in text, kept
+
+
+def test_family_cards_allow_non_typical_parts_and_input_driven_2d_or_3d():
+    from linercad import commands
+
+    cards = {}
+    for family in ("shaft", "disc", "fork", "box"):
+        out = commands.skill(family)
+        assert out["ok"] and out["path"] == f"families/{family}.md"
+        text = out["text"]
+        cards[family] = text
+        used = set(re.findall(r"lcad ([a-z]+)", text))
+        assert used <= set(COMMANDS), (family, used - set(COMMANDS))
+        for needle in (
+            "非典型",
+            "跨族",
+            "与零件实际形状或用户要求冲突时，以零件实际形状和用户要求为准",
+            "2D",
+            "3D",
+            "按实际输入选择",
+            "lcad skill 3d",
+        ):
+            assert needle in text, (family, needle)
+
+    assert "几何来自 3D 模型" not in cards["box"]
+    assert "没有回转体工具" not in cards["fork"]
+    assert "不要手拼 polygon" not in cards["disc"]
