@@ -542,6 +542,8 @@ class Drawing:
         el = self._els.get(id)
         if el is None:
             msg = f"找不到元素 {id}"
+            hint = "用 lcad context 查看全部 ID"
+            cands = self._close_ids(id)
             s = str(id)
             if s.startswith("T."):
                 parts = s.split(".")
@@ -550,11 +552,18 @@ class Drawing:
                     if tbl is not None and tbl.kind == "table":
                         nr, nc = tbl._intent["nrows"], tbl._intent["ncols"]
                         msg = f"找不到元素 {id}（表格 T.{parts[1]} 有效单元格范围 1..{nr} 行 × 1..{nc} 列，1-based）"
+            elif s.startswith("E."):
+                base = s.split(":", 1)[0]
+                if base.endswith(".0"):
+                    one = f"{base[:-2]}.1"
+                    if one in self._els:
+                        hint = f"边索引从 .1 开始（{one}），不是 .0"
+                        cands = [one, *(c for c in self._close_ids(base) if c != one)]
             raise NotFound(
                 msg,
                 id=id,
-                candidates=self._close_ids(id),
-                hint="用 lcad context 查看全部 ID",
+                candidates=cands,
+                hint=hint,
             )
         return el
 

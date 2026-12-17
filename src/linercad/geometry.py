@@ -19,6 +19,17 @@ def _role(role):
     return role
 
 
+def view_allows(d, view, el_view) -> bool:
+    """True when ``view`` may reference an element belonging to ``el_view``.
+
+    A detail view may directly reference elements/anchors of its immediate parent view.
+    """
+    if el_view == view:
+        return True
+    v = d.get(f"V.{view}")
+    return v is not None and v.aux == "detail" and v._intent.get("parent") == el_view
+
+
 def resolve_point(d, p, view=None, what="点"):
     """``(x, y)`` (numbers or expressions) or an anchor ``"<ID>:<anchor>"`` → (x, y)."""
     if isinstance(p, str):
@@ -29,7 +40,7 @@ def resolve_point(d, p, view=None, what="点"):
             )
         eid, anchor = p.rsplit(":", 1)
         el = d[eid]
-        if view is not None and el.view is not None and el.view != view:
+        if view is not None and el.view is not None and not view_allows(d, view, el.view):
             raise InvalidArgument(
                 f"锚点 {p} 在视图 {el.view}，不在 {view}", id=eid, values={"view": el.view}
             )
@@ -414,11 +425,18 @@ class View(Element):
         )
 
     @mutator("polyline")
-    def polyline(self, points, role="thick", name=None):
+    def polyline(self, points, role="thick", name=None, closed=False):
         pts = [self._p(p) for p in points]
-        if len(pts) < 2:
-            raise InvalidArgument("polyline 至少要 2 个点", values={"n": len(pts)})
-        return self._poly(name, "polyline", pts, _role(role), closed=False)
+        closed = bool(closed)
+        if closed and len(pts) >= 4 and math.dist(pts[0], pts[-1]) < EPS:
+            pts = pts[:-1]
+        min_pts = 3 if closed else 2
+        if len(pts) < min_pts:
+            raise InvalidArgument(
+                f"polyline{'（闭合）' if closed else ''} 至少要 {min_pts} 个点",
+                values={"n": len(pts), "closed": closed},
+            )
+        return self._poly(name, "polyline", pts, _role(role), closed=closed)
 
     @mutator("polygon")
     def polygon(self, points, role="thick", name=None):

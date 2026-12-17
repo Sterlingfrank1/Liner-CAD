@@ -41,12 +41,12 @@ COMMANDS = {
     "context": "图纸摘要，或 lcad context <ID>... 看元素详情",
     "render": "出 PNG 自检：lcad render [--focus ID]",
     "check": "全部检查结果，按规则包分组（drafting / dimensioning / tolerancing / surface / layout）",
-    "skill": "打印 SKILL.md；lcad skill <页|零件族> 打印分页或零件族卡片；lcad skill install --target claude|codex|opencode|generic|dsh [--dir .] 装进 Agent 的工作目录（dsh 全局装到 ~/.agents/skills/linercad/）",
+    "skill": "打印 SKILL.md；lcad skill <页|零件族> 打印分页或零件族卡片；lcad skill install --target claude|codex|opencode|generic|dsh|agy [--dir .] 装进 Agent 的工作目录（dsh 全局装到 ~/.agents/skills/linercad/，agy 全局装到 ~/.gemini/antigravity-cli/skills/linercad/）",
     "view": "打开 Viewer（本机 127.0.0.1）：lcad view [--port 8765] [--no-open]（默认端口被占自动回退空闲端口）",
     "log": "版本列表（每次成功修改一条，新的在前）：lcad log",
     "diff": "两个版本的差异：lcad diff e1 e3（编号 / 提交 / HEAD / 标签；缺省 B = 工作区）→ 增删改的 ID + 叠加 SVG",
     "export": "定稿：lcad export --to <目录> [--formats dxf,pdf]，标题栏加修订、提交并打标签 rev-A、rev-B …",
-    "inspect": "看一份 DXF：lcad inspect x.dxf → 图层、实体统计、范围、导入映射和一张临时 PNG",
+    "inspect": "看一份 DXF 或 PDF：lcad inspect x.dxf → 图层、实体统计、范围、导入映射和一张临时 PNG；lcad inspect x.pdf → 首页整页 PNG、文字层提取、矢量/图片统计和 2–4 张高分辨率局部裁剪 PNG",
     "template": "模板：lcad template import <file.dxf> --name <名> 生成企业档 templates/<名>.toml；lcad template save <名> [--scope project|user] [--project <根>] [--tag <标签>] [--description …] [--force] [--dry-run] [--no-probe] [--force-probe-fail]；lcad template list [--project <根>]",
 }
 
@@ -256,7 +256,7 @@ def _run(args, parser) -> int:
         else:
             out = commands.skill(args.family)
     elif args.cmd == "inspect":
-        out = commands.inspect_dxf(d, args.file)
+        out = commands.inspect(d, args.file)
     elif args.cmd == "template":
         if args.action == "import":
             out = commands.template_import(d, args.file, args.name)

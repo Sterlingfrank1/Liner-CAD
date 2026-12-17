@@ -253,19 +253,40 @@ def _anchor(vl, el, frac):
         if not ends:
             return None
         a, b = ends
+        if ref.view != vl.name:
+            pv = d._els.get(f"V.{ref.view}")
+            ps = pv.scale if pv is not None else d.scale
+            k = vl.s / ps
+            a = (a[0] * k, a[1] * k)
+            b = (b[0] * k, b[1] * k)
         L = math.dist(a, b) or 1.0
         u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
         return (a, (-u[0], -u[1])) if frac == 0 else (b, u)
+    is_detail_parent = vl.view.aux == "detail" and ref.view != vl.name
     if ref.kind == "feature":
         es = sorted(ref.edges, key=lambda e: e.shape != "line")  # a line, else a circle / arc
         if not es:
             return None
-        ref = es[0]
+        if is_detail_parent:
+            src_ids = {rec.get("id") for rec in vl.view._intent.get("detail_sources", ())}
+            in_det = [e for e in es if e.id in src_ids]
+            ref = in_det[0] if in_det else es[0]
+        else:
+            ref = es[0]
     it = ref._intent
     G = vl.G
     gc = ((G[0] + G[2]) / 2, (G[1] + G[3]) / 2)
     if it["shape"] == "line":
-        p, q = vl.P(it["p1"]), vl.P(it["p2"])
+        p1_raw, p2_raw = it["p1"], it["p2"]
+        if is_detail_parent:
+            from .views import clip_segment
+
+            seg = clip_segment(
+                p1_raw, p2_raw, tuple(vl.view._intent["center"]), vl.view._intent["r"]
+            )
+            if seg is not None:
+                p1_raw, p2_raw = seg
+        p, q = vl.P(p1_raw), vl.P(p2_raw)
         A = (p[0] + (q[0] - p[0]) * frac, p[1] + (q[1] - p[1]) * frac)
         L = math.dist(p, q) or 1.0
         n = (-(q[1] - p[1]) / L, (q[0] - p[0]) / L)
@@ -273,7 +294,20 @@ def _anchor(vl, el, frac):
             n = (-n[0], -n[1])
         return A, n
     c, r = vl.P(it["c"]), it["r"] * vl.s
-    ang = math.radians(45 + 90 * (frac - 0.5) * 2)
+    ang_deg = None
+    if is_detail_parent:
+        from .views import clip_arc
+
+        a0, a1 = (0.0, 360.0) if it["shape"] == "circle" else (it["start"], it["end"])
+        ranges = clip_arc(
+            it["c"], it["r"], a0, a1, tuple(vl.view._intent["center"]), vl.view._intent["r"]
+        )
+        if ranges:
+            b0, b1 = ranges[0]
+            ang_deg = b0 + (b1 - b0) * frac
+    if ang_deg is None:
+        ang_deg = 45 + 90 * (frac - 0.5) * 2
+    ang = math.radians(ang_deg)
     n = (math.cos(ang), math.sin(ang))
     return (c[0] + n[0] * r, c[1] + n[1] * r), n
 

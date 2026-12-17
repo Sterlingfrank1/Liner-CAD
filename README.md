@@ -1,6 +1,6 @@
 # Liner-CAD
 
-**v0.1.3**（[v0.1.3 发布说明](docs/releases/v0.1.3.md) · [v0.1.2](docs/releases/v0.1.2.md) · [v0.1.1](docs/releases/v0.1.1.md) · [v0.1.0](docs/releases/v0.1.0.md)） · 通用 2D 工程图 Harness 层：包名 `linercad`，命令行 `lcad`。
+**v0.1.3.1**（[v0.1.3.1 发布说明](docs/releases/v0.1.3.1.md) · [v0.1.3](docs/releases/v0.1.3.md) · [v0.1.2](docs/releases/v0.1.2.md) · [v0.1.1](docs/releases/v0.1.1.md) · [v0.1.0](docs/releases/v0.1.0.md)） · 通用 2D 工程图 Harness 层：包名 `linercad`，命令行 `lcad`。
 
 Liner-CAD 本身不是 Agent。推理、理解需求、写代码交给宿主 Coding Agent（Claude Code / Codex / OpenCode / WorkBuddy …）；Harness 提供语义化图纸模型、脚本运行时、制图与制造约束检查、交互 Viewer 和基于 git 的版本管理。
 
@@ -12,6 +12,12 @@ Liner-CAD 本身不是 Agent。推理、理解需求、写代码交给宿主 Cod
 | [DRAFTING-COVERAGE.md](DRAFTING-COVERAGE.md) | 机械制图专业度、覆盖矩阵、评测集 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | 里程碑、开发流程、质量门禁、交接记录 |
 | [AGENTS.md](AGENTS.md) | Agent 行为纪律（开发本仓库时加载） |
+
+## v0.1.3.1 新增
+
+- **零件族 Skill 按需参考（#176）：** 解除开工前强制归族，按零件实际特征自由组合参考 0/1/多张卡片。
+- **PDF 检视与详图易用性：** `lcad inspect x.pdf` 输出整页 PNG、文字层提取与 2–4 张高分辨率局部裁剪；`d.detail` 支持直接引用父视图元素（`view_allows`）；支持 `polyline(..., closed=True)`、`dim.chamfer(..., value=...)` 与 `lcad skill install --target agy`。
+- **模板防硬编码自检与一键复用直通：** `template save` 增加多参缩放探测 `scale_probes` 与旧字面量泄漏拦截 `literal_leaks`（上限升至 32 次）；`lcad init --from` 支持 `--scale`、软范围自动放宽（`relaxed_bounds` / `--strict-bounds`）、`--png --ensure-viewer --export` 一条命令出图出档；CLI JSON 统一透出 `lcad_version`。
 
 ## v0.1.3 新增
 

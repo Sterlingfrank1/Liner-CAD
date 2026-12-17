@@ -23,7 +23,7 @@ front = d.view("front")      # 基本视图：front top bottom left right rear�
 
 | 调用 | 说明 |
 |---|---|
-| `v.line(p1, p2, role=, name=)` / `v.polyline` / `v.polygon` / `v.rect((x, y), w, h)` | 特征 `F.<视图>.<名>`，边 `E.<视图>.<名>.<k>` |
+| `v.line(p1, p2, role=, name=)` / `v.polyline(pts, closed=False)` / `v.polygon` / `v.rect((x, y), w, h)` | 特征 `F.<视图>.<名>`，边 `E.<视图>.<名>.<k>`（索引 `k` 从 `.1` 开始，不是 `.0`）；`polyline(..., closed=True)` 生成闭合特征，可直接作 `hatch` 边界 |
 | `v.circle(c, r)` / `v.arc(c, r, start, end)` | 角度制逆时针 |
 | `v.turned(name, [(x, r, "名"?), ...], axis=0, bore=None, cut=None, half="top", holes=[], grooves=[])` | **回转体**（轴、套、盘、盖）：给上半外轮廓。`bore` 内孔轮廓；`cut="full"` 全剖、`"half"` 半剖（自动剖面区域、剖面线 `H.<v>.<name>`、孔后可见线）；`holes=[{"name","r","d","x0","x1","tip":True,"thread":"M8","depth":16}]` 轴向孔/螺孔；`grooves=[{"name","x","w","d","side":"left"}]` 退刀槽拼进轮廓；`hub_keyway=True` 剖视里的轮毂键槽。轮廓点第三项给名字（只用于外轮廓 profile；`bore` 点不能起名，内孔边用 `d.q.lines(...)` 选）→ 稳定边 `E.<v>.<name>.<名>`（下半 `<名>_lo`），PMI 引用它 |
 | `v.centerline(p1, p2)` / `v.center_mark(c, r)` / `v.holes_on_circle(name, c, pcd, n, d, start=90)` | 中心线 / 十字中心线 / 均布孔 |
@@ -50,7 +50,7 @@ front = d.view("front")      # 基本视图：front top bottom left right rear�
 |---|---|
 | `d.section("A", view="front", cut_in="left", through=[p1, p2, ...])` | 剖切符号；2 点全剖，直角折线阶梯剖，斜折线旋转剖 |
 | `sec = d.removed_section("B", parent="front", through=[p1, p2], look="left")` | 移出断面 `V.B`。局部坐标：v 沿剖切线（同主视图的 y），u = 朝主视图观察者的深度 × `sec.intent["axes"]["depth"]` |
-| `det = d.detail("I", parent="front", center=(x, y), r=5, scale="4:1")` | 局部放大 `V.I`：自动裁剪重画（2D、3D 投影、装配视图都可用；剖面线按源角度/间距重新生成）；可直接用主视图坐标在 `det` 上标尺寸；`d.q.detail_sources("I")` 返回放大图对应的源边/中心线/剖面线元素（选择可回溯到源特征） |
+| `det = d.detail("I", parent="front", center=(x, y), r=5, scale="4:1")` | 局部放大 `V.I`：自动裁剪重画（2D、3D 投影、装配视图都可用；剖面线按源角度/间距重新生成）；可直接引用父视图的边、圆弧、特征、锚点与 PMI 目标（如 `det.dim.angle("ang", "E.front.a.1", "E.front.b.1")`、`det.dim.rad("r1", circle="E.front.arc.1")`、`det.dim.linear("d1", "E.front.x.1:start", "E.front.x.1:end")`、`det.rough("ra", 1.6, ref="E.front.a.1")`），测量值保持父视图真实模型尺寸；`d.q.detail_sources("I")` 返回放大图对应的源元素 |
 | `obl = d.oblique("C", parent="front", at=(x, y), look=-60, rotate=False)` | 斜视图：箭头 + 字母，几何你画 |
 
 辅助视图自动找空位摆放；`V.B.place(at=(x, y))` 指定图纸位置，`move(dx=, dy=)` 微调。
@@ -62,7 +62,7 @@ front = d.view("front")      # 基本视图：front top bottom left right rear�
 | `v.dim.linear(name, p1, p2, dir=None, value=, tol=, role="size", datum=, side=, row=, offset=, reference=False)` | 水平 `dir="h"` 量 Δx，竖直 `dir="v"` 量 Δy；`reference=True` 参考尺寸（加括号） |
 | `v.dim.aligned(name, p1, p2, ...)` / `v.dim.angle(name, line1, line2)` | 对齐尺寸 / 角度（数字水平） |
 | `v.dim.dia(name, p1, p2, ...)` / `v.dim.dia(name, circle=..., at=45, prefix="4×", suffix=" EQS")` / `v.dim.rad(name, circle=)` | 直径（非圆 / 圆视图）、半径 |
-| `v.dim.chamfer(name, edge)` | 倒角：45° 注 `C1`，否则 `2×30°`；`edge` 传直线边 `E.<v>.<f>.1`（不传特征 `F.*`） |
+| `v.dim.chamfer(name, edge, value=None)` | 倒角：45° 注 `C1`，否则 `2×30°`；`edge` 传直线边 `E.<v>.<f>.1`（边索引从 `.1` 开始，不传特征 `F.*`）；可选 `value=` 显式指定数值或 `Param` |
 | `v.dim.thread(name, feat)` / `v.dim.groove(name, groove, fmt="wd")` / `v.dim.hole(name, feat, n=4)` / `v.dim.spline(name, feat)` / `sec.dim.keyway(name, "F.B.s", what="b"/"depth")` | 规定画法的代号和必需尺寸 |
 | `v.note(name, "text", anchor=, dir=, length=)` / `d.notes.tech([...])` / `d.title(name=, drawing_no=, material=, ...)` | 引线注释（`dir` 为角度制数字如 `135`，不是向量） / 技术要求 / 标题栏 |
 | `d.table(name, rows, *, headers=None, title=None, cols=None, row_height=None, text_height=None, border_width=None, at=None, wrap=True)` | 语义参数表 `T.<name>` 与 1-based 单元格 `T.<name>.<r>.<c>`（可传 `P.*` 表达式）；默认右对齐叠放于标题栏上方，`at=` 覆盖位置，`cols=` 指定列宽 |
@@ -137,9 +137,10 @@ lcad -C <图纸目录> edit .linercad/tmp/x.py --dry-run [-m "<用户原话>"]
 
 走与真实 edit 相同的构建 / 脚本 / 检查 / 渲染流水线，返回 `{ok, dry_run:true, edit, commit:null, ops, changed, errors, warnings, dxf, model, preview}`：`dxf` / `model` 指向 `.linercad/tmp/dry-run-eN.*` 的试改产物，`preview` 是 PNG 预览。**不写** `drawing.actions.jsonl`、不改源文件、不提交；确认后去掉 `--dry-run` 真跑，changed / ops / warnings 与试改报告一致。失败时错误结构与 edit 相同（脚本异常、`stale`、`no_ops` 等）。
 
-## DXF 导入（C1–C4）
+## DXF 导入与 PDF 检视（C1–C4）
 
 - `lcad inspect x.dxf`：图层、实体统计、范围、导入映射和临时 PNG，并报告识别到的图框图元与标题栏（`frame` / `title`）。
+- `lcad inspect x.pdf`：检视 PDF 首页，输出页数、`page_size_mm`（显示方向）、文字层（`has_text_layer` / `text` / `text_blocks`）、矢量路径数与图片数、200 dpi 整页 PNG 和 2–4 张 400 dpi 高分辨率局部裁剪 PNG（主图、高密度细节、右下标题栏/公差表），写入 `.linercad/tmp/inspect`（非图纸目录写入系统临时目录）。
 - `lcad init <目录> --from-dxf x.dxf` 导入后照常编辑：`TEXT` / `MTEXT` 导成普通文字元素（保留位置/字高/旋转/对齐，MTEXT 保留换行），`HATCH` 保留（本仓语汇可表示的 ANSI31 / SOLID；不可表示图案按源 handle 报告），`DIMENSION` 保留为尺寸或降级为 note。
 - 图框 / 标题栏：新图幅的模板图框保留，源图框 / 标题栏图层上的普通边**吸收**进模板图框语义，常规样例最终只有**一个**图框；标题栏块 INSERT 的模板文字与属性仍跳过（不导入）。已知例外：未命名 / 普通层不吸收、隐藏 / 冻结层不吸收、图框层上的 SPLINE / ELLIPSE 等 raw 仍按 raw 导入并可能否决单图框。
 

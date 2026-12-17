@@ -453,6 +453,24 @@ def inspect_dxf(dir, file):
     return importdxf.inspect(file, tmp if (Path(dir) / ".linercad").is_dir() else None)
 
 
+def inspect(dir, file):
+    """Inspect a DXF or PDF engineering drawing by file suffix (case-insensitive)."""
+    suffix = Path(file).suffix.lower()
+    if suffix == ".dxf":
+        return inspect_dxf(dir, file)
+    if suffix == ".pdf":
+        from . import inspectpdf
+
+        tmp = Path(dir) / TMP_DIR
+        return inspectpdf.inspect(file, tmp if (Path(dir) / ".linercad").is_dir() else None)
+    raise InvalidArgument(
+        f"lcad inspect 只支持 .dxf 和 .pdf，不支持 {Path(file).name!r}",
+        candidates=[".dxf", ".pdf"],
+        values={"file": str(file), "suffix": suffix},
+        hint="请传入 .dxf 或 .pdf 文件",
+    )
+
+
 def _skill_files():
     """{relative path: text} of the packaged skill: SKILL.md, pages/*.md, families/*.md."""
     from importlib import resources
@@ -545,7 +563,7 @@ def skill(family=None):
 
 MARK_BEGIN = "<!-- linercad:begin (lcad skill install) -->"
 MARK_END = "<!-- linercad:end -->"
-TARGETS = ("claude", "codex", "opencode", "generic", "dsh")
+TARGETS = ("claude", "codex", "opencode", "generic", "dsh", "agy")
 
 
 def _body(text):
@@ -560,7 +578,8 @@ def _body(text):
 def skill_install(target, dir="."):
     """Install the skill where an agent finds it (SPEC M3 §1.7): claude → .claude/skills/linercad/,
     opencode → .opencode/skills/linercad/, codex → a marked section of AGENTS.md, generic →
-    LINERCAD.md, dsh → ~/.agents/skills/linercad/SKILL.md. Pages stay reachable with
+    LINERCAD.md, dsh → ~/.agents/skills/linercad/SKILL.md, agy →
+    ~/.gemini/antigravity-cli/skills/linercad/SKILL.md. Pages stay reachable with
     ``lcad skill <page>``."""
     from .errors import InvalidArgument
 
@@ -568,7 +587,7 @@ def skill_install(target, dir="."):
         raise InvalidArgument(
             f"--target {target!r} 不对", candidates=list(TARGETS), values={"target": target}
         )
-    root = Path.home() if target == "dsh" else Path(dir)
+    root = Path.home() if target in ("dsh", "agy") else Path(dir)
     files = _skill_files()
     written = []
 
@@ -580,6 +599,8 @@ def skill_install(target, dir="."):
 
     if target == "dsh":
         put(".agents/skills/linercad/SKILL.md", files["SKILL.md"])
+    elif target == "agy":
+        put(".gemini/antigravity-cli/skills/linercad/SKILL.md", files["SKILL.md"])
     elif target in ("claude", "opencode"):
         base = ".claude/skills/linercad" if target == "claude" else ".opencode/skills/linercad"
         for rel, text in files.items():

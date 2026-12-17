@@ -7,7 +7,7 @@ import math
 import re
 
 from .errors import InvalidArgument, NotFound
-from .geometry import CenterLine, Edge, Feature, resolve_point
+from .geometry import CenterLine, Edge, Feature, resolve_point, view_allows
 from .model import Element, check_name, num
 from .record import mutator
 
@@ -439,9 +439,7 @@ class DimNS:
     def _two_points(self, p1, p2, dir, ref):
         refs = []
         if ref is not None:
-            e = _el(self._d, ref, "ref")
-            if not isinstance(e, Edge) or e.shape != "line":
-                raise InvalidArgument(f"ref 应为直线边，{e.id} 是 {e.kind}", id=e.id)
+            e = self._line_edge(ref, "ref")
             p1, p2 = e.start, e.end
             refs.append(e.id)
         if p1 is None or p2 is None:
@@ -475,7 +473,7 @@ class DimNS:
         e = _el(self._d, circle, "circle")
         if isinstance(e, Feature) and len(e.edges) == 1:
             e = e.edges[0]
-        if e.view != self._view.name:
+        if not view_allows(self._d, self._view.name, e.view):
             raise InvalidArgument(f"{e.id} 在视图 {e.view}，不在 {self._view.name}", id=e.id)
         if isinstance(e, Edge) and e.shape in kinds:
             return e.id, list(e.center), e.r
@@ -625,7 +623,7 @@ class DimNS:
         e = _el(self._d, ref, what)
         if not isinstance(e, Edge) or e.shape != "line":
             raise InvalidArgument(f"{what} 应为直线边，{e.id} 是 {e.kind}", id=e.id)
-        if e.view != self._view.name:
+        if not view_allows(self._d, self._view.name, e.view):
             raise InvalidArgument(f"{e.id} 在视图 {e.view}，不在 {self._view.name}", id=e.id)
         return e
 
@@ -711,7 +709,9 @@ class DimNS:
         return el
 
     @mutator("dim.chamfer")
-    def chamfer(self, name=None, edge=None, prefix="", text=None, dir=None, length=None):
+    def chamfer(
+        self, name=None, edge=None, prefix="", text=None, dir=None, length=None, value=None
+    ):
         """Chamfer on a turned part (axis along x): 45° → ``C<n>``, else ``<n>×<angle>°``."""
         e = self._line_edge(edge, "edge")
         (x0, y0), (x1, y1) = e.start, e.end
@@ -733,7 +733,7 @@ class DimNS:
             name,
             "chamfer",
             p,
-            None,
+            value,
             None,
             "size",
             None,
@@ -751,7 +751,7 @@ class DimNS:
             raise InvalidArgument(
                 f"{f.id} 不是 {'/'.join(types)} 特征", id=f.id, candidates=list(types)
             )
-        if f.view != self._view.name:
+        if not view_allows(self._d, self._view.name, f.view):
             raise InvalidArgument(f"{f.id} 在视图 {f.view}，不在 {self._view.name}", id=f.id)
         return f
 
@@ -1335,6 +1335,8 @@ def _loop_of(d, item, view):
     if isinstance(item, (Element, str)):
         e = _el(d, item, "loop")
         if isinstance(e, Edge) and e.shape == "circle":
+            if not view_allows(d, view, e.view):
+                raise InvalidArgument(f"{e.id} 在视图 {e.view}，不在 {view}", id=e.id)
             return {"ref": e.id}
         if not isinstance(e, Feature) or not e.closed:
             raise InvalidArgument(
@@ -1342,7 +1344,7 @@ def _loop_of(d, item, view):
                 id=e.id,
                 hint="用 polygon/rect/circle 建闭合特征",
             )
-        if e.view != view:
+        if not view_allows(d, view, e.view):
             raise InvalidArgument(f"{e.id} 在视图 {e.view}，不在 {view}", id=e.id)
         return {"ref": e.id}
     pts = [resolve_point(d, p, view=view) for p in item]

@@ -25,6 +25,8 @@ def test_normalize_tag_adds_prefix(release):
 
 def test_normalize_tag_keeps_existing_prefix(release):
     assert release.normalize_tag("v0.2.0-rc1") == "v0.2.0-rc1"
+    assert release.normalize_tag("0.1.3.1") == "v0.1.3.1"
+    assert not release.is_prerelease("v0.1.3.1")
 
 
 @pytest.mark.parametrize("bad", ["1.2", "v0.1", "latest", "v0.1.1-rc"])

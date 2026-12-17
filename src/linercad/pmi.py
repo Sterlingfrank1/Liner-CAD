@@ -9,7 +9,7 @@ import math
 import re
 
 from .errors import InvalidArgument
-from .geometry import Edge, Feature
+from .geometry import Edge, Feature, view_allows
 from .model import Element, check_name, num
 
 # characteristic → (datum rule, symbol key); GB/T 1182-2018 ↔ ISO 1101:2017
@@ -40,7 +40,7 @@ def _target(d, ref, view):
 
     el = ref if isinstance(ref, Element) else d[ref]
     if isinstance(el, Dim):
-        if el.view != view:
+        if not view_allows(d, view, el.view):
             raise InvalidArgument(f"{el.id} 在视图 {el.view}，不在 {view}", id=el.id)
         if el._intent["type"] in ("chamfer", "groove", "hole", "spline", "angle"):
             edges = [r for r in el._refs if r.startswith(("E.", "F."))]
@@ -52,7 +52,7 @@ def _target(d, ref, view):
             )
         return "axis", el.id
     if isinstance(el, (Edge, Feature)):
-        if el.view != view:
+        if not view_allows(d, view, el.view):
             raise InvalidArgument(f"{el.id} 在视图 {el.view}，不在 {view}", id=el.id)
         return "surface", el.id
     raise InvalidArgument(

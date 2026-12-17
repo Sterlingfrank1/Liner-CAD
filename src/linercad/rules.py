@@ -1034,6 +1034,7 @@ def rough_default(d):
 
 def rough_fit(d):
     from . import res
+    from .geometry import view_allows
 
     out = []
     fits = []
@@ -1059,7 +1060,7 @@ def rough_fit(d):
                 continue
             if ref.id == e.id:
                 ok = True
-            elif ref.kind == "edge" and ref.shape == "line" and ref.view == i["view"]:
+            elif ref.kind == "edge" and ref.shape == "line" and view_allows(d, i["view"], ref.view):
                 a, b = ref._intent["p1"], ref._intent["p2"]
                 if abs(a[1] - b[1]) < 1e-9 and round(abs(a[1]), 6) in ys:
                     ok = True

@@ -71,6 +71,7 @@ def apply(d):
 | 画装配图（组件、标准件、序号、明细栏） | `lcad skill assembly` |
 | 读懂 `error.code`、检查规则包（drafting / dimensioning / tolerancing / surface / layout） | `lcad skill checks` |
 | 别人给的 DXF：`lcad inspect x.dxf`、`lcad init <目录> --from-dxf x.dxf` | — |
+| 别人给的 PDF：`lcad inspect x.pdf` → 首页整页 PNG + 文字层提取 + 2–4 张高分辨率局部裁剪（主视图 / 局部细节 / 右下标题栏与公差表），存 `.linercad/tmp/inspect`（非图纸目录存系统临时目录） | — |
 | 正式出档：`lcad export --to <目录> --formats dxf,pdf`（`rev-A`…） | — |
 
 ## 3.1 项目模板与自检（v0.1.3）
