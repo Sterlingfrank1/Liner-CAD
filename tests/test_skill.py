@@ -246,3 +246,24 @@ def test_family_cards_allow_non_typical_parts_and_input_driven_2d_or_3d():
     assert "几何来自 3D 模型" not in cards["box"]
     assert "没有回转体工具" not in cards["fork"]
     assert "不要手拼 polygon" not in cards["disc"]
+
+
+def test_skill_documents_template_fast_path_and_authoring_rules():
+    from linercad import commands
+
+    main_skill = (resources.files("linercad") / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    assert len(main_skill.splitlines()) <= 120
+    for needle in ("--scale", "--png", "--ensure-viewer", "--strict-bounds", "unit=", "快车道"):
+        assert needle in main_skill, needle
+
+    api_page = commands.skill("api")["text"]
+    for needle in (
+        "--scale",
+        "--strict-bounds",
+        "--export",
+        "relaxed_bounds",
+        "literal_leaks",
+        "scale_probes",
+        "模板编写自检清单",
+    ):
+        assert needle in api_page, needle

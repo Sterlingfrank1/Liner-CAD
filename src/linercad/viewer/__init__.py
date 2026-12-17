@@ -655,56 +655,167 @@ def _title_bbox(d):
     return [ox, oy, ox + tb["size"][0], oy + tb["size"][1]]
 
 
+_UNSET = object()
+_PARAM_POS = ("value", "min", "max", "step", "unit")
+
+
 def _num(v):
     v = float(v)
+    if v == 0:
+        v = 0.0
     return str(int(v)) if v.is_integer() else repr(v)
+
+
+def _literal_num(node: ast.AST) -> float | None:
+    if (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, (int, float))
+        and not isinstance(node.value, bool)
+    ):
+        return float(node.value)
+    if (
+        isinstance(node, ast.UnaryOp)
+        and isinstance(node.op, (ast.USub, ast.UAdd))
+        and isinstance(node.operand, ast.Constant)
+        and isinstance(node.operand.value, (int, float))
+        and not isinstance(node.operand.value, bool)
+    ):
+        v = float(node.operand.value)
+        return -v if isinstance(node.op, ast.USub) else v
+    return None
+
+
+def _is_param_call(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    fn = node.func
+    return (isinstance(fn, ast.Name) and fn.id == "Param") or (
+        isinstance(fn, ast.Attribute) and fn.attr == "Param"
+    )
+
+
+def _param_arg_node(call: ast.Call, field: str) -> ast.AST | None:
+    for kw in call.keywords:
+        if kw.arg == field:
+            return kw.value
+    if field in _PARAM_POS:
+        idx = _PARAM_POS.index(field)
+        if idx < len(call.args):
+            return call.args[idx]
+    return None
+
+
+def extract_param_defs(text: str) -> list[dict]:
+    """Extract literal ``name=Param(...)`` metadata from ``drawing.py`` without executing it."""
+    tree = ast.parse(text)
+    found: list[tuple[tuple[int, int], dict]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg and _is_param_call(node.value):
+            call = node.value
+            val_node = _param_arg_node(call, "value")
+            min_node = _param_arg_node(call, "min")
+            max_node = _param_arg_node(call, "max")
+            step_node = _param_arg_node(call, "step")
+            unit_node = _param_arg_node(call, "unit")
+            if unit_node is None:
+                unit = "mm"
+            elif isinstance(unit_node, ast.Constant) and (
+                isinstance(unit_node.value, str) or unit_node.value is None
+            ):
+                unit = unit_node.value
+            else:
+                unit = "mm"
+            val_num = _literal_num(val_node) if val_node is not None else None
+            found.append(
+                (
+                    (call.lineno, call.col_offset),
+                    {
+                        "name": node.arg,
+                        "value": val_num,
+                        "min": _literal_num(min_node) if min_node is not None else None,
+                        "max": _literal_num(max_node) if max_node is not None else None,
+                        "step": _literal_num(step_node) if step_node is not None else None,
+                        "unit": unit,
+                        "has_value_literal": val_num is not None,
+                    },
+                )
+            )
+    found.sort(key=lambda item: item[0])
+    return [item[1] for item in found]
+
+
+def rewrite_param_spec(
+    text: str,
+    name: str,
+    *,
+    value=_UNSET,
+    min_val=_UNSET,
+    max_val=_UNSET,
+    step_val=_UNSET,
+) -> tuple[str, dict]:
+    """Rewrite literal ``value`` / ``min`` / ``max`` / ``step`` of ``name=Param(...)``."""
+    from ..errors import ParamError
+
+    tree = ast.parse(text)
+    hits = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.keyword) and node.arg == name and _is_param_call(node.value)
+    ]
+    if len(hits) != 1:
+        raise ParamError(f"drawing.py 里找不到唯一的 {name}=Param(...)（找到 {len(hits)} 个）")
+    call = hits[0]
+
+    repls: list[tuple[int, int, int, str]] = []
+    meta: dict[str, float | str | None] = {"name": name}
+
+    def _queue_lit(node: ast.AST, new_v: float, label: str) -> None:
+        if node.lineno != node.end_lineno:
+            raise ParamError(f"{name} 的 {label} 跨行，不能自动写回")
+        repls.append((node.lineno, node.col_offset, node.end_col_offset, _num(new_v)))
+
+    if value is not _UNSET:
+        if not call.args and _param_arg_node(call, "value") is None:
+            raise ParamError(f"{name} 的默认值不是第一个位置参数，不能自动写回")
+        lit = call.args[0] if call.args else _param_arg_node(call, "value")
+        old_v = _literal_num(lit) if lit is not None else None
+        if lit is None or old_v is None:
+            expr_src = ast.unparse(lit) if lit is not None else "?"
+            raise ParamError(
+                f"{name} 的默认值是表达式（{expr_src}），不能自动写回；请改 drawing.py",
+                hint="Viewer 只改数字字面量",
+            )
+        if lit.lineno != lit.end_lineno:
+            raise ParamError(f"{name} 的默认值跨行，不能自动写回")
+        _queue_lit(lit, value, "默认值")
+        meta["old_value"] = old_v
+        meta["new_value"] = float(value)
+
+    for field, target in (("min", min_val), ("max", max_val), ("step", step_val)):
+        node = _param_arg_node(call, field)
+        old_num = _literal_num(node) if node is not None else None
+        meta[f"old_{field}"] = old_num
+        meta[f"new_{field}"] = old_num
+        if target is _UNSET or target is None or node is None or old_num is None:
+            continue
+        if node.lineno == node.end_lineno:
+            _queue_lit(node, target, field)
+            meta[f"new_{field}"] = float(target)
+
+    if not repls:
+        return text, meta
+    lines = io.StringIO(text, newline="").readlines()  # same line breaks as ast
+    for lineno, c0, c1, new_str in sorted(repls, key=lambda r: (r[0], r[1]), reverse=True):
+        ln = lines[lineno - 1]
+        b = len(ln.encode("utf-8")[:c0].decode("utf-8"))
+        e = len(ln.encode("utf-8")[:c1].decode("utf-8"))
+        lines[lineno - 1] = ln[:b] + new_str + ln[e:]
+    return "".join(lines), meta
 
 
 def rewrite_param(text: str, name: str, value) -> str:
     """Replace the literal default of ``name=Param(<literal>, ...)`` and nothing else."""
-    from ..errors import ParamError
-
-    tree = ast.parse(text)
-    hits = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.keyword) and node.arg == name and isinstance(node.value, ast.Call):
-            call = node.value
-            fn = call.func
-            if (isinstance(fn, ast.Name) and fn.id == "Param") or (
-                isinstance(fn, ast.Attribute) and fn.attr == "Param"
-            ):
-                hits.append(call)
-    if len(hits) != 1:
-        raise ParamError(f"drawing.py 里找不到唯一的 {name}=Param(...)（找到 {len(hits)} 个）")
-    call = hits[0]
-    if not call.args:
-        raise ParamError(f"{name} 的默认值不是第一个位置参数，不能自动写回")
-    lit = call.args[0]
-    neg = (
-        isinstance(lit, ast.UnaryOp)
-        and isinstance(lit.op, ast.USub)
-        and isinstance(lit.operand, ast.Constant)
-    )
-    if not (
-        (
-            isinstance(lit, ast.Constant)
-            and isinstance(lit.value, (int, float))
-            and not isinstance(lit.value, bool)
-        )
-        or neg
-    ):
-        raise ParamError(
-            f"{name} 的默认值是表达式（{ast.unparse(lit)}），不能自动写回；请改 drawing.py",
-            hint="Viewer 只改数字字面量",
-        )
-    lines = io.StringIO(text, newline="").readlines()  # same line breaks as ast
-    if lit.lineno != lit.end_lineno:
-        raise ParamError(f"{name} 的默认值跨行，不能自动写回")
-    ln = lines[lit.lineno - 1]
-    b = len(ln.encode("utf-8")[: lit.col_offset].decode("utf-8"))
-    e = len(ln.encode("utf-8")[: lit.end_col_offset].decode("utf-8"))
-    lines[lit.lineno - 1] = ln[:b] + _num(value) + ln[e:]
-    return "".join(lines)
+    return rewrite_param_spec(text, name, value=value)[0]
 
 
 def _brief_intent(e):

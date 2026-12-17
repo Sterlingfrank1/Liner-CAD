@@ -8,6 +8,7 @@ no commit and the previous artifacts stay.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -271,11 +272,41 @@ def needs_3d(name) -> bool:
     return (resources.files("linercad") / "examples" / name / "model.py").is_file()
 
 
-def init(dir, from_=None, sheet=None, from_dxf=None, sets=None, *, project=None):
-    """New drawing directory: the starter, a template (project > user > example), or imported DXF."""
+def init(
+    dir,
+    from_=None,
+    sheet=None,
+    from_dxf=None,
+    sets=None,
+    *,
+    project=None,
+    scale=None,
+    strict_bounds=False,
+    png=False,
+    export_to=None,
+    export_formats=None,
+):
+    """New drawing directory: starter, template (project > user > example), or imported DXF."""
     dir = Path(dir)
     if (dir / SRC).exists() or (dir / LOG).exists():
         raise InvalidArgument(f"{dir} 里已经有图纸（{SRC} 或 {LOG}）", hint="换一个空目录")
+    scale_val: float | None = None
+    if scale is not None:
+        if from_ is None:
+            raise InvalidArgument("--scale 需要配合 --from 使用")
+        try:
+            scale_val = float(scale)
+        except (TypeError, ValueError) as e:
+            raise InvalidArgument(f"--scale {scale!r} 不是数字") from e
+        if not math.isfinite(scale_val) or scale_val <= 0:
+            raise InvalidArgument(f"--scale {scale_val:g} 必须是大于 0 的有限数字")
+    if export_formats is not None and export_to is None:
+        raise InvalidArgument("--formats 需要配合 --export 使用")
+    if export_to is not None:
+        from . import versions
+
+        versions._formats(export_formats)
+
     from . import project as proj_mod
     from . import usertemplates
 
@@ -320,6 +351,9 @@ def init(dir, from_=None, sheet=None, from_dxf=None, sets=None, *, project=None)
     created = []
     had_repo = repo_root(dir) is not None
     baseline_warnings: list = []
+    scaled_params: list[dict] = []
+    relaxed_bounds: list[dict] = []
+    staged_png: Path | None = None
     try:
         extras = []
         log_text = ""
@@ -350,12 +384,22 @@ def init(dir, from_=None, sheet=None, from_dxf=None, sets=None, *, project=None)
         else:
             text0 = STARTER.format(sheet=sheet)
             extras = []
+        if scale_val is not None:
+            text0, scaled_params = usertemplates.apply_scale(
+                text0,
+                scale_val,
+                template_name=str(from_) if from_ else None,
+                folder=tpl_folder,
+                params_meta=tpl_manifest.get("params") if tpl_manifest else None,
+            )
         if sets:
             text0 = usertemplates.apply_sets(
                 text0,
                 sets,
                 template_name=str(from_) if from_ else None,
                 folder=tpl_folder,
+                relax_bounds=not strict_bounds,
+                relaxed_out=relaxed_bounds,
             )
         for name, text in (
             (SRC, text0),
@@ -381,7 +425,12 @@ def init(dir, from_=None, sheet=None, from_dxf=None, sets=None, *, project=None)
                     f"模板初始化检查失败（{_errors(res.findings)} 个 error）",
                     values={"errors": _errors(res.findings)},
                 )
-            if not sets and tpl_manifest is not None and tpl_manifest.get("model_hash"):
+            if (
+                not sets
+                and scale_val is None
+                and tpl_manifest is not None
+                and tpl_manifest.get("model_hash")
+            ):
                 actual_hash = usertemplates.model_hash(res.d)
                 expected_hash = tpl_manifest["model_hash"]
                 if actual_hash != expected_hash:
@@ -392,7 +441,38 @@ def init(dir, from_=None, sheet=None, from_dxf=None, sets=None, *, project=None)
             for s in res.stale:
                 if usertemplates.is_semantic_op(s):
                     baseline_warnings.append(s)
+        if export_to is not None and _errors(res.findings) > 0:
+            raise BuildError(
+                f"图纸有 {_errors(res.findings)} 个 error，不能自动导出",
+                values={"errors": _errors(res.findings)},
+            )
+        if png and export_to is None:
+            staged_png = _stage_txn_png(dir, res)
+        (dir / TMP_DIR).mkdir(parents=True, exist_ok=True)
+        arts = write_artifacts(dir, res, "e0")
+        tpl_tag = tpl_manifest.get("tag") if tpl_manifest is not None else None
+        if tpl_folder is not None:
+            subj = f"e0 · init --from {from_}@{tpl_tag}" if tpl_tag else f"e0 · init --from {from_}"
+        else:
+            subj = "e0 · init"
+        h = commit(dir, subj, extra_paths=_logo_paths(res, dir))
+        if staged_png is not None:
+            arts.update(_commit_txn_png(dir, staged_png))
+            staged_png = None
+        exp_out = None
+        if export_to is not None:
+            from . import versions
+
+            exp_out = versions.export(dir, export_to, export_formats)
+            if png:
+                res = build(dir)
+                staged_png = _stage_txn_png(dir, res)
+                arts = write_artifacts(dir, res, exp_out.get("edit") or "e0")
+                arts.update(_commit_txn_png(dir, staged_png))
+                staged_png = None
     except BaseException:
+        if staged_png is not None:
+            staged_png.unlink(missing_ok=True)
         for p in created:
             p.unlink(missing_ok=True)
         if not had_repo:
@@ -401,14 +481,6 @@ def init(dir, from_=None, sheet=None, from_dxf=None, sets=None, *, project=None)
         if not existed:
             shutil.rmtree(dir, ignore_errors=True)
         raise
-    (dir / TMP_DIR).mkdir(parents=True, exist_ok=True)
-    arts = write_artifacts(dir, res, "e0")
-    tpl_tag = tpl_manifest.get("tag") if tpl_manifest is not None else None
-    if tpl_folder is not None:
-        subj = f"e0 · init --from {from_}@{tpl_tag}" if tpl_tag else f"e0 · init --from {from_}"
-    else:
-        subj = "e0 · init"
-    h = commit(dir, subj, extra_paths=_logo_paths(res, dir))
     out = {
         "ok": True,
         "edit": "e0",
@@ -435,8 +507,15 @@ def init(dir, from_=None, sheet=None, from_dxf=None, sets=None, *, project=None)
             out["trust_warning"] = trust_warn
         if tpl_folder is not None:
             out["baseline_warnings"] = baseline_warnings
+    if scale_val is not None:
+        out["scale"] = scale_val
+        out["scaled_params"] = scaled_params
     if sets:
         out["sets"] = dict(sets)
+    if relaxed_bounds:
+        out["relaxed_bounds"] = relaxed_bounds
+    if exp_out is not None:
+        out["export"] = exp_out
     if dxf_src is not None:
         out["import"] = {
             "sheet": sheet,

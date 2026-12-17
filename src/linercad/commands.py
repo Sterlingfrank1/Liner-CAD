@@ -763,7 +763,16 @@ def save_template(
         warnings.append("有未提交的源文件改动：按当前文件保存")
 
     probe_override = (
-        {"builds": 0, "failed": [], "stale_semantic": [], "skipped": [], "disabled": True}
+        {
+            "builds": 0,
+            "failed": [],
+            "stale_semantic": [],
+            "skipped": [],
+            "scale_probes": [],
+            "literal_leaks": [],
+            "layout_regressions": [],
+            "disabled": True,
+        }
         if no_probe
         else None
     )
@@ -788,13 +797,18 @@ def save_template(
         on_ready=on_ready,
     )
     probe_res = manifest.get("probe") or {}
-    if probe_res.get("failed") or probe_res.get("stale_semantic"):
+    if probe_res.get("failed") or probe_res.get("stale_semantic") or probe_res.get("literal_leaks"):
         warnings.append(
-            f"参数边界自检存在失败项（已按 --force-probe-fail 保留，failed={len(probe_res.get('failed', []))}, "
-            f"stale_semantic={len(probe_res.get('stale_semantic', []))}）"
+            f"参数自检存在问题（已按 --force-probe-fail 保留，failed={len(probe_res.get('failed', []))}, "
+            f"stale_semantic={len(probe_res.get('stale_semantic', []))}, "
+            f"literal_leaks={len(probe_res.get('literal_leaks', []))}）"
         )
+    if probe_res.get("layout_regressions"):
+        reg = probe_res["layout_regressions"]
+        sample = "、".join(f"{r.get('rule')}/{r.get('id')}@{r.get('when')}" for r in reg[:3])
+        warnings.append(f"参数探测出现 {len(reg)} 项新增布局告警（{sample}）")
     if probe_res.get("skipped"):
-        warnings.append(f"参数边界自检达到 16 次上限，跳过 {len(probe_res['skipped'])} 个边界")
+        warnings.append(f"参数边界自检达到上限，跳过 {len(probe_res['skipped'])} 个边界")
     out = {
         "ok": True,
         "scope": final_scope,

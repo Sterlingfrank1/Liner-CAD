@@ -34,7 +34,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 COMMANDS = {
-    "init": "新建图纸目录：lcad init <dir> [--from <范例|模板> | --from-dxf x.dxf] [--sheet A3] [--project <根>] [--set 参数=值 …]（查找顺序 项目 > 用户 > 范例；见 lcad template save/list）",
+    "init": "新建图纸目录：lcad init <dir> [--from <范例|模板> | --from-dxf x.dxf] [--sheet A3] [--project <根>] [--scale <倍率>] [--set 参数=值 …] [--strict-bounds] [--png] [--ensure-viewer | --no-viewer] [--export <目录> [--formats dxf,pdf]]（查找顺序 项目 > 用户 > 范例；见 lcad template save/list）",
     "build": '重建产物；-m "<原话>" 时提交源文件改动；[--png] 同事务渲染 PNG 自检；[--ensure-viewer | --no-viewer]',
     "edit": '事务执行临时脚本：lcad edit <script.py> [-m "<用户原话>"] [--dry-run] [--png] [--ensure-viewer | --no-viewer]；--dry-run 试改不写日志/不提交，只出预览，可省略 -m（真实提交仍需 -m）；--png 同事务渲染 PNG 自检',
     "undo": "撤销某一轮：lcad undo eK [-m ...]",
@@ -63,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--from-dxf", dest="from_dxf", default=None)
     s.add_argument("--sheet", default=None)
     s.add_argument("--project", default=None)
+    s.add_argument("--scale", type=float, default=None, help="等比缩放长度参数（需配合 --from）")
     s.add_argument(
         "--set",
         dest="set",
@@ -71,6 +72,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="参数=值",
         help="一步改模板参数，如 --set D=6 R=0.5",
     )
+    s.add_argument("--strict-bounds", dest="strict_bounds", action="store_true")
+    s.add_argument("--png", action="store_true")
+    s.add_argument("--no-view", "--no-viewer", dest="no_view", action="store_true")
+    s.add_argument("--ensure-viewer", dest="ensure_viewer", action="store_true")
+    s.add_argument("--export", dest="export_to", default=None, metavar="目录")
+    s.add_argument("--formats", dest="export_formats", default=None)
     s = sub.add_parser("build")
     s.add_argument("-m", dest="msg", default=None)
     s.add_argument("--png", action="store_true")
@@ -165,6 +172,24 @@ def _usage(message: str) -> int:
     return 2
 
 
+_VERSIONED_CMDS = frozenset(
+    {
+        "init",
+        "build",
+        "edit",
+        "undo",
+        "context",
+        "render",
+        "check",
+        "log",
+        "diff",
+        "export",
+        "inspect",
+        "template",
+    }
+)
+
+
 def _run(args, parser) -> int:
     from . import commands, txn, versions
 
@@ -177,7 +202,7 @@ def _run(args, parser) -> int:
     if args.cmd is None:
         return _usage("缺少子命令")
     if (
-        args.cmd in ("build", "edit")
+        args.cmd in ("init", "build", "edit")
         and getattr(args, "no_view", False)
         and getattr(args, "ensure_viewer", False)
     ):
@@ -192,6 +217,11 @@ def _run(args, parser) -> int:
             args.from_dxf,
             sets=sets,
             project=getattr(args, "project", None),
+            scale=getattr(args, "scale", None),
+            strict_bounds=getattr(args, "strict_bounds", False),
+            png=getattr(args, "png", False),
+            export_to=getattr(args, "export_to", None),
+            export_formats=getattr(args, "export_formats", None),
         )
     elif args.cmd == "build":
         out = txn.build_commit(d, args.msg, png=getattr(args, "png", False))
@@ -249,18 +279,22 @@ def _run(args, parser) -> int:
             return _usage("lcad template 有子命令 import / save / list")
     else:
         out = commands.render(d, args.focus, args.out, args.dpi)
-    # H3 / R1: build / edit starts or reuses the background Viewer. --ensure-viewer forces silent
-    # daemon start (no browser popup) even under LCAD_NO_VIEW / CI; --no-viewer / --no-view off.
-    if args.cmd in ("build", "edit") and out.get("ok") and not getattr(args, "dry_run", False):
+    # H3 / R1: build / edit starts or reuses the background Viewer. init starts it only when
+    # --ensure-viewer is explicitly passed so plain init stays lightweight in scripts/tests.
+    if out.get("ok") and (
+        (args.cmd in ("build", "edit") and not getattr(args, "dry_run", False))
+        or (args.cmd == "init" and getattr(args, "ensure_viewer", False))
+    ):
         try:
             from .viewer import autostart
 
+            view_dir = args.path if args.cmd == "init" else d
             ensure = bool(getattr(args, "ensure_viewer", False))
             no_view = bool(getattr(args, "no_view", False))
             if ensure:
-                state = autostart(d, disabled=False, open_browser=False, ensure=True)
+                state = autostart(view_dir, disabled=False, open_browser=False, ensure=True)
             else:
-                state = autostart(d, disabled=no_view)
+                state = autostart(view_dir, disabled=no_view)
         except Exception as e:  # noqa: BLE001 - a Viewer problem must not fail the transaction
             state = {
                 "url": None,
@@ -270,6 +304,8 @@ def _run(args, parser) -> int:
             }
         if state is not None:
             out["viewer"] = state
+    if args.cmd in _VERSIONED_CMDS and isinstance(out, dict):
+        out.setdefault("lcad_version", __version__)
     emit(out)
     return 0
 
@@ -288,11 +324,18 @@ def main(argv=None) -> int:
         emit(
             {
                 "ok": False,
+                "lcad_version": __version__,
                 "rolled_back": args.cmd in ("edit", "undo", "build", "init", "export"),
                 "error": e.to_dict(),
             }
         )
         return 1
     except Exception as e:  # the contract is one JSON object, even on bugs
-        emit({"ok": False, "error": {"code": "internal", "message": f"{type(e).__name__}: {e}"}})
+        emit(
+            {
+                "ok": False,
+                "lcad_version": __version__,
+                "error": {"code": "internal", "message": f"{type(e).__name__}: {e}"},
+            }
+        )
         return 1

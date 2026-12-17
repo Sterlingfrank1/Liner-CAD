@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -21,6 +22,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from . import __version__
 from .errors import InvalidArgument, LinerError
 from .runtime import SRC
 
@@ -31,6 +33,9 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TRUST_EXTERNAL_WARNING = "模板含可执行 drawing.py，确认后再用"
 SEMANTIC_OPS = frozenset({"accept", "general_tol", "rough_default"})
 SEMANTIC_PREFIXES = ("D.", "N.", "G.", "R.", "DT.", "T.", "A.", "B.", "K.", "V.")
+LENGTH_UNITS = frozenset({"mm", "cm", "m", "in"})
+DEFAULT_PROBE_MAX_BUILDS = 32
+DEFAULT_SCALE_FACTORS = (0.75, 1.25)
 
 
 def home() -> Path:
@@ -311,9 +316,82 @@ def _compute_staged_model_hash(staged_dir: Path) -> str:
         return model_hash(res.d)
 
 
-def probe_template(work_dir: Path, params: list[dict], max_builds: int = 16) -> dict:
-    """Evaluate each param's non-None min/max bounds (if min != max) up to ``max_builds``."""
+def _clean_scaled_num(val: float, scale: float) -> float:
+    scaled = float(f"{float(val) * float(scale):.10g}")
+    return 0.0 if scaled == 0 else scaled
+
+
+def _fmt_probe_num(val: float) -> str:
+    v = float(val)
+    if v == 0:
+        return "0"
+    if v.is_integer() and abs(v) < 1e16:
+        return str(int(v))
+    return f"{v:g}"
+
+
+def _texts_of(d) -> dict[str, str]:
+    """Snapshot note and non-title table cell texts for literal-leak detection."""
+    out: dict[str, str] = {}
+    for e in d._els.values():
+        if e.kind == "note":
+            out[e.id] = str(e._intent.get("text", ""))
+        elif e.kind == "table.cell" and e._intent.get("table") != "title":
+            out[e.id] = str(e._intent.get("text", ""))
+    return out
+
+
+def _layout_keys(findings: list[dict]) -> set[tuple[str, str, str]]:
+    return {
+        (str(f.get("pack", "")), str(f.get("rule", "")), str(f.get("id", "")))
+        for f in findings
+        if f.get("pack") in ("layout", "placement")
+    }
+
+
+def _detect_literal_leaks(
+    base_texts: dict[str, str],
+    new_texts: dict[str, str],
+    changed_params: dict[str, tuple[float, float]],
+) -> list[dict]:
+    """Detect frozen note/table texts still containing old parameter default literals."""
+    leaks: list[dict] = []
+    for name, (v0, v1) in changed_params.items():
+        if abs(float(v0) - float(v1)) <= 1e-9:
+            continue
+        num_str = _fmt_probe_num(v0)
+        esc = re.escape(num_str)
+        if float(v0).is_integer() and abs(float(v0)) <= 3:
+            pat = re.compile(rf"(?:[RCΦØ⌀]\s*{esc}(?![\d.])|(?<![\d.]){esc}\s*(?:°|±))")
+        else:
+            pat = re.compile(rf"(?<![\d.]){esc}(?![\d.])")
+        for eid, old_txt in base_texts.items():
+            new_txt = new_texts.get(eid)
+            if new_txt is None or new_txt != old_txt:
+                continue
+            if pat.search(old_txt):
+                leaks.append(
+                    {
+                        "id": eid,
+                        "param": name,
+                        "default_value": float(v0),
+                        "probed_value": float(v1),
+                        "text": old_txt[:120],
+                    }
+                )
+    return leaks
+
+
+def probe_template(
+    work_dir: Path,
+    params: list[dict],
+    max_builds: int = DEFAULT_PROBE_MAX_BUILDS,
+    *,
+    scale_factors: tuple[float, ...] = DEFAULT_SCALE_FACTORS,
+) -> dict:
+    """Evaluate param min/max bounds, multi-param scaling, literal leaks and layout regressions."""
     from . import runtime
+    from .errors import ParamError
 
     work_src = Path(work_dir)
     with tempfile.TemporaryDirectory(prefix="lcad-probe-") as td:
@@ -323,6 +401,20 @@ def probe_template(work_dir: Path, params: list[dict], max_builds: int = 16) -> 
         log_file = work / runtime.LOG
         if base.is_file() and not log_file.exists():
             log_file.write_bytes(base.read_bytes())
+
+        base_texts: dict[str, str] = {}
+        base_lay: set[tuple[str, str, str]] = set()
+        defaults: dict[str, float] = {}
+        for p in params or ():
+            if p.get("name") and p.get("value") is not None:
+                defaults[str(p["name"])] = float(p["value"])
+        try:
+            base_res = runtime.build(work, dxf=True)
+            base_texts = _texts_of(base_res.d)
+            base_lay = _layout_keys(base_res.findings)
+        except Exception:  # noqa: BLE001 - baseline check runs before probe; guard anyway
+            pass
+
         candidates: list[tuple[str, str, float]] = []
         for p in params or ():
             name = p.get("name")
@@ -339,6 +431,42 @@ def probe_template(work_dir: Path, params: list[dict], max_builds: int = 16) -> 
         failed: list[dict] = []
         stale_semantic: list[dict] = []
         skipped: list[dict] = []
+        leaks_seen: set[tuple[str, str]] = set()
+        literal_leaks: list[dict] = []
+        lay_seen: set[tuple[str, str, str]] = set()
+        layout_regressions: list[dict] = []
+
+        def _record_leaks(
+            new_texts: dict[str, str], changed: dict[str, tuple[float, float]]
+        ) -> None:
+            for item in _detect_literal_leaks(base_texts, new_texts, changed):
+                key = (item["id"], item["param"])
+                if key not in leaks_seen:
+                    leaks_seen.add(key)
+                    literal_leaks.append(item)
+
+        def _record_layout(findings: list[dict], context_tag: str) -> int:
+            added = 0
+            for f in findings:
+                if f.get("pack") not in ("layout", "placement"):
+                    continue
+                key = (str(f.get("pack", "")), str(f.get("rule", "")), str(f.get("id", "")))
+                if key in base_lay:
+                    continue
+                added += 1
+                if key not in lay_seen:
+                    lay_seen.add(key)
+                    layout_regressions.append(
+                        {
+                            "pack": key[0],
+                            "rule": key[1],
+                            "id": key[2],
+                            "when": context_tag,
+                            "message": f.get("message", ""),
+                        }
+                    )
+            return added
+
         for name, bound, val in candidates:
             if builds >= max_builds:
                 skipped.append({"param": name, "bound": bound, "value": val})
@@ -379,11 +507,159 @@ def probe_template(work_dir: Path, params: list[dict], max_builds: int = 16) -> 
                             "reason": s.get("reason"),
                         }
                     )
+            if base_texts and name in defaults:
+                _record_leaks(_texts_of(res.d), {name: (defaults[name], val)})
+            _record_layout(res.findings, f"{name}={bound}:{_fmt_probe_num(val)}")
+
+        scale_probes: list[dict] = []
+        src_path = work / SRC
+        src_text = src_path.read_text(encoding="utf-8") if src_path.is_file() else ""
+        scalable_exist = any(
+            (p.get("unit", "mm") if p.get("unit", "mm") is not None else "") in LENGTH_UNITS
+            and p.get("value") is not None
+            and float(p["value"]) > 0
+            and not (
+                p.get("min") is not None
+                and p.get("max") is not None
+                and float(p["min"]) == float(p["max"])
+            )
+            for p in (params or ())
+        )
+        if scalable_exist and scale_factors and src_text:
+            for factor in scale_factors:
+                sdir = Path(td) / f"scale-{str(factor).replace('.', '_')}"
+                shutil.copytree(work, sdir)
+                try:
+                    scaled_text, scaled_recs = apply_scale(
+                        src_text, factor, folder=work, params_meta=params
+                    )
+                except LinerError as e:
+                    scale_probes.append(
+                        {
+                            "factor": float(factor),
+                            "ok": False,
+                            "status": "failed",
+                            "reason": e.message,
+                        }
+                    )
+                    failed.append(
+                        {
+                            "param": "__scale__",
+                            "bound": f"{factor:g}x",
+                            "value": float(factor),
+                            "reason": e.message,
+                        }
+                    )
+                    continue
+                if not scaled_recs:
+                    continue
+                (sdir / SRC).write_text(scaled_text, encoding="utf-8", newline="\n")
+                try:
+                    sres = runtime.build(sdir, dxf=True)
+                except ParamError as e:
+                    if isinstance(getattr(e, "values", None), dict) and "rule" in e.values:
+                        scale_probes.append(
+                            {
+                                "factor": float(factor),
+                                "ok": False,
+                                "status": "rule_limited",
+                                "reason": e.message,
+                            }
+                        )
+                        continue
+                    scale_probes.append(
+                        {
+                            "factor": float(factor),
+                            "ok": False,
+                            "status": "failed",
+                            "reason": f"{type(e).__name__}: {e}",
+                        }
+                    )
+                    failed.append(
+                        {
+                            "param": "__scale__",
+                            "bound": f"{factor:g}x",
+                            "value": float(factor),
+                            "reason": f"{type(e).__name__}: {e}",
+                        }
+                    )
+                    continue
+                except Exception as e:  # noqa: BLE001
+                    scale_probes.append(
+                        {
+                            "factor": float(factor),
+                            "ok": False,
+                            "status": "failed",
+                            "reason": f"{type(e).__name__}: {e}",
+                        }
+                    )
+                    failed.append(
+                        {
+                            "param": "__scale__",
+                            "bound": f"{factor:g}x",
+                            "value": float(factor),
+                            "reason": f"{type(e).__name__}: {e}",
+                        }
+                    )
+                    continue
+
+                serrs = [f for f in sres.findings if f.get("severity") == "error"]
+                for s in sres.stale:
+                    if is_semantic_op(s):
+                        stale_semantic.append(
+                            {
+                                "param": "__scale__",
+                                "bound": f"{factor:g}x",
+                                "value": float(factor),
+                                "id": s.get("id"),
+                                "op": s.get("op"),
+                                "reason": s.get("reason"),
+                            }
+                        )
+                if base_texts:
+                    _record_leaks(
+                        _texts_of(sres.d),
+                        {r["name"]: (r["old_value"], r["new_value"]) for r in scaled_recs},
+                    )
+                new_lay = _record_layout(sres.findings, f"scale={factor:g}x")
+                if serrs:
+                    rules = [f.get("rule") for f in serrs[:5]]
+                    scale_probes.append(
+                        {
+                            "factor": float(factor),
+                            "ok": False,
+                            "status": "failed",
+                            "errors": len(serrs),
+                            "rules": rules,
+                        }
+                    )
+                    failed.append(
+                        {
+                            "param": "__scale__",
+                            "bound": f"{factor:g}x",
+                            "value": float(factor),
+                            "reason": f"整体缩放 {factor:g}x check 有 {len(serrs)} 个 error",
+                            "rules": rules,
+                        }
+                    )
+                else:
+                    scale_probes.append(
+                        {
+                            "factor": float(factor),
+                            "ok": True,
+                            "errors": 0,
+                            "new_layout_warnings": new_lay,
+                        }
+                    )
+
         return {
             "builds": builds,
             "failed": failed,
             "stale_semantic": stale_semantic,
             "skipped": skipped,
+            "scale_probes": scale_probes,
+            "literal_leaks": literal_leaks,
+            "layout_regressions": layout_regressions,
         }
 
 
@@ -455,6 +731,7 @@ def save(
         now = datetime.now(UTC).isoformat(timespec="seconds")
         manifest = {
             "schema": 2,
+            "lcad_version": __version__,
             "name": name,
             "tag": tag,
             "description": str(description or "").strip(),
@@ -475,12 +752,24 @@ def save(
         if run_probe and manifest.get("probe") is None:
             probe_res = probe_template(tmp, manifest["params"])
             manifest["probe"] = probe_res
-            if (probe_res["failed"] or probe_res["stale_semantic"]) and not force_probe_fail:
+            leaks = probe_res.get("literal_leaks") or []
+            if (
+                probe_res["failed"] or probe_res["stale_semantic"] or leaks
+            ) and not force_probe_fail:
+                parts = [
+                    f"{len(probe_res['failed'])} 项构建/检查失败",
+                    f"{len(probe_res['stale_semantic'])} 项语义基线失效",
+                ]
+                if leaks:
+                    sample = "、".join(
+                        f"{x['id']}({x['param']}={_fmt_probe_num(x['default_value'])})"
+                        for x in leaks[:4]
+                    )
+                    parts.append(f"{len(leaks)} 处硬编码旧值泄漏（{sample}）")
                 raise InvalidArgument(
-                    f"保存前参数边界自检失败（{len(probe_res['failed'])} 项构建/检查失败，"
-                    f"{len(probe_res['stale_semantic'])} 项语义基线失效）",
+                    f"保存前参数自检失败（{'，'.join(parts)}）",
                     values={"probe": probe_res},
-                    hint="修复参数范围 / Param.rule / 基线引用，或使用 --force-probe-fail 强制保存",
+                    hint="修复参数范围 / Param.rule / 基线引用，并将硬编码注释改为 f-string 绑定参数，或使用 --force-probe-fail 强制保存",
                 )
         (tmp / MANIFEST).write_text(
             json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
@@ -549,15 +838,86 @@ def init_files(name, *, folder: Path | None = None) -> list[tuple[str, bytes]]:
     return files
 
 
-def apply_sets(text: str, sets: dict, template_name=None, *, folder: Path | None = None) -> str:
-    """Rewrite Param defaults of name=Param(<literal>, ...); fails before any build on typos."""
+def apply_scale(
+    text: str,
+    scale: float,
+    *,
+    template_name=None,
+    folder: Path | None = None,
+    params_meta: list[dict] | None = None,
+) -> tuple[str, list[dict]]:
+    """Scale all literal length parameters (``unit`` in ``LENGTH_UNITS``) by ``scale``."""
+    from .viewer import _UNSET, extract_param_defs, rewrite_param_spec
+
+    try:
+        factor = float(scale)
+    except (TypeError, ValueError) as e:
+        raise InvalidArgument(f"--scale {scale!r} 不是数字") from e
+    if not math.isfinite(factor) or factor <= 0:
+        raise InvalidArgument(f"--scale {factor:g} 必须是大于 0 的有限数字")
+
+    manifest_units: dict[str, str | None] = {}
+    if params_meta:
+        for p in params_meta:
+            if p.get("name") and "unit" in p:
+                manifest_units[str(p["name"])] = p.get("unit")
+    elif folder is not None:
+        doc = _manifest_of(Path(folder))
+        if doc:
+            for p in doc.get("params", []):
+                if p.get("name") and "unit" in p:
+                    manifest_units[str(p["name"])] = p.get("unit")
+
+    pdefs = extract_param_defs(text)
+    scaled_records: list[dict] = []
+    for p in pdefs:
+        name = p["name"]
+        unit = manifest_units.get(name, p["unit"])
+        if unit is None:
+            unit = ""
+        if unit not in LENGTH_UNITS or not p["has_value_literal"]:
+            continue
+        old_val = float(p["value"])
+        new_val = _clean_scaled_num(old_val, factor)
+        new_min = _clean_scaled_num(p["min"], factor) if p["min"] is not None else _UNSET
+        new_max = _clean_scaled_num(p["max"], factor) if p["max"] is not None else _UNSET
+        new_step = _clean_scaled_num(p["step"], factor) if p["step"] is not None else _UNSET
+        text, _ = rewrite_param_spec(
+            text,
+            name,
+            value=new_val,
+            min_val=new_min,
+            max_val=new_max,
+            step_val=new_step,
+        )
+        scaled_records.append(
+            {
+                "name": name,
+                "old_value": old_val,
+                "new_value": new_val,
+                "unit": unit,
+            }
+        )
+    return text, scaled_records
+
+
+def apply_sets(
+    text: str,
+    sets: dict,
+    template_name=None,
+    *,
+    folder: Path | None = None,
+    relax_bounds: bool = True,
+    relaxed_out: list[dict] | None = None,
+) -> str:
+    """Rewrite Param defaults of name=Param(<literal>, ...); optionally relax literal bounds."""
     if not sets:
         return text
-    from .viewer import rewrite_param
+    from .viewer import _UNSET, rewrite_param_spec
 
     for name, value in sets.items():
         try:
-            text = rewrite_param(text, name, value)
+            text, meta = rewrite_param_spec(text, name, value=value)
         except LinerError as e:
             candidates = []
             if folder is not None:
@@ -576,4 +936,23 @@ def apply_sets(text: str, sets: dict, template_name=None, *, folder: Path | None
                 candidates=[c for c in candidates if c],
                 hint=e.hint,
             ) from e
+        if relax_bounds:
+            v = float(value)
+            old_min = meta.get("old_min")
+            old_max = meta.get("old_max")
+            new_min = v if (old_min is not None and v < float(old_min)) else _UNSET
+            new_max = v if (old_max is not None and v > float(old_max)) else _UNSET
+            if new_min is not _UNSET or new_max is not _UNSET:
+                text, _ = rewrite_param_spec(text, name, min_val=new_min, max_val=new_max)
+                if relaxed_out is not None:
+                    relaxed_out.append(
+                        {
+                            "name": name,
+                            "value": v,
+                            "old_min": old_min,
+                            "old_max": old_max,
+                            "new_min": v if new_min is not _UNSET else old_min,
+                            "new_max": v if new_max is not _UNSET else old_max,
+                        }
+                    )
     return text

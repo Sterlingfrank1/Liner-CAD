@@ -75,8 +75,9 @@ def apply(d):
 
 ## 3.1 项目模板与自检（v0.1.3）
 
-- **沉淀**：在工作区设 `LCAD_PROJECT_ROOT` 或 `--project <根>`，执行 `lcad template save <名> --scope project [--tag r1]`；会在项目根写 `linercad.project.toml` 与 `lcad-templates/<名>/`（绝不建在图纸目录内），将构建层、语义基线 `baseline.actions.jsonl` 与目录内 Logo 一并打包，并跑边界自检（`--dry-run` 仅预览，`--no-probe`/`--force-probe-fail` 跳过或强制）。`--tag` 仅写入 `template.json`，不打 git tag。
-- **实例化与信任**：`lcad init <新目录> --from <名> --set 参数=值 …`（优先级 项目 > 用户 > 范例）；合并基线进 `drawing.actions.jsonl` 并校验 `model_hash`（`undo e0` 拒绝）。返回带 `trust`（`local`/`builtin`/`external`），外部来源需确认后再用；详情见 `lcad skill api`。
+- **沉淀规范**：模板保存前线性参用 `unit="mm"`、角度用 `unit="deg"`、计数用 `unit=""`；**禁止**硬编码派生常量、`detail(center, r)`、引线锚点与注释/技术要求里的旧数值（全用 f-string 绑定参数）。在工作区设 `LCAD_PROJECT_ROOT` 或 `--project <根>` 执行 `lcad template save <名> --scope project [--tag r1]`，将在项目根写 `linercad.project.toml` 与 `lcad-templates/<名>/`（绝不建在图纸目录内），自动跑边界 + 整体缩放 + 旧字面量泄漏自检（`--dry-run` 仅预览，`--no-probe`/`--force-probe-fail` 跳过或强制）；`--tag` 仅写入 `template.json`，不打 git tag。
+- **实例化与快车道（90% 正常换参）**：拿到「已有模板 + 新参数」直接跑一条 `lcad init <新目录> --from <名> [--scale <倍率>] [--set 参数=值 …] --png --ensure-viewer [--export <目录>]`（不先读 `lcad skill api` 或 `drawing.py`；`--set` 默认自动放宽软范围并记录 `relaxed_bounds`，`Param.rule` 硬约束不放宽，`--strict-bounds` 严格拦截）。只要 `errors=0` 且 `warnings=[]`，**只看 1 张整页 PNG** 确认文字无旧值、视图无重叠即可 `export` 交付，**禁止**写裁剪脚本或解析 `model.json`；仅当触犯硬约束、出现告警或整图有视觉缺陷时才打开实例 `drawing.py` 做 1 轮定点修正。
+- **基线与信任**：`init --from`（优先级 项目 > 用户 > 范例）合并 `baseline.actions.jsonl` 进 `drawing.actions.jsonl`（`undo e0` 拒绝）并校验无参 `model_hash`；返回带 `trust`（`local`/`builtin`/`external`）与 `lcad_version`，外部来源需确认后再用，详情见 `lcad skill api`。
 
 ## 4. 零件族参考卡片（按需查阅）
 

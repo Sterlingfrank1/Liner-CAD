@@ -111,16 +111,22 @@ d.q.lines(view="front").where(length=30, dir="h").near(120, 45).one()   # near �
 ```powershell
 lcad -C <图纸目录> template save bull-nose --scope project --project <工作区根> --tag r1 --description "牛鼻刀 D/R 参数化"
 lcad template list                                                          # 项目优先，含 scope/tag/trust/param_count
-lcad init <新目录> --from bull-nose --set D=6 R=0.5                           # 优先级：项目 > 用户 > 范例
+lcad init <新目录> --from bull-nose --scale 0.5 --set alpha=75 --png --ensure-viewer --export <导出目录>
 ```
 
+- **模板编写自检清单（保存前 5 项）**：
+  1. **参数单位明确**：长度参数用默认 `unit="mm"`（参与 `--scale` 缩放），角度参数显式标 `unit="deg"`，数量/系数标 `unit=""`（不随 `--scale` 缩放）。
+  2. **几何全参数化**：禁止写死内部派生常量（如 `L_REF` / `L_NECK`），全部由 `Param` 派生或本身声明为 `Param`。
+  3. **详图与定位随参计算**：`detail(center, r)`、`centerline` 延伸、标注参考位置、引线 `anchor` 必须由参数公式计算，不得写死旧图坐标。
+  4. **图面文本动态绑定**：`note` 与 `d.notes.tech` 必须用 f-string（如 `f"R{Rr:g}±0.01"`、`f"端部倒角 C{cham:g}"`）绑定参数/派生值，禁止写死旧数字。
+  5. **约束与范围分清**：几何互斥用 `rule="Dc < Dt"`（硬约束）；`min/max` 仅作常规推荐范围，或留足族谱宽度。
 - **项目级与根目录解析**：默认优先读已有项目（`--project <根>` > 环境变量 `LCAD_PROJECT_ROOT` > 从目录向上找 `linercad.project.toml`，跳过图纸自身 `.git`、遇到祖先 `.git` 查完再停）；仅 `--scope project` 或指定 `--project` 会在无标记时自动在项目根（cwd 为图纸目录时取父目录）写 `linercad.project.toml` 与 `<根>/lcad-templates/<名>/`。**绝不建在图纸目录内**；可用 `--dry-run` 先预览将写入路径。`--tag` 只写入 `template.json`，不触发 git commit / git tag。
 - **用户级存放位置**（`--scope user` 或无项目标记兜底）：Windows `%APPDATA%\linercad\templates`，其他系统 `$XDG_DATA_HOME/linercad/templates`（或 `~/.local/share/linercad/templates`），环境变量 `LCAD_TEMPLATES` 可覆盖。
-- **两文件单元与语义基线**：模板包由 `drawing.py`（构建层）与可选 `baseline.actions.jsonl`（由修订层过滤固化的语义基线：`accept`、`general_tol`、`rough_default` 与 `D./N./G./R./DT./T./A./B./K./V.` 前缀操作，改写 `edit="e0"`；`E./C./F./X./H./S.` 丢弃并给示例）、可选 `model.py` / `templates/` / 目录内 Logo 资源及 `template.json`（含 `model_hash` 与 `probe`）组成；包内两文件是一个单元，`init --from` 时合并进单一 `drawing.actions.jsonl` 并校验无 `--set` 下的 `model_hash`（`undo e0` 拒绝）。
-- **保存前参数边界自检**：默认对每个非空且 `min != max` 的参数上下界构建并重放基线（上限 16 次，超限记入 `skipped`），发现 `Param.rule` / `error` / 语义 op 失效即拒绝保存；调试可用 `--force-probe-fail` 或 `--no-probe`。
+- **两文件单元与语义基线**：模板包由 `drawing.py`（构建层）与可选 `baseline.actions.jsonl`（由修订层过滤固化的语义基线：`accept`、`general_tol`、`rough_default` 与 `D./N./G./R./DT./T./A./B./K./V.` 前缀操作，改写 `edit="e0"`；`E./C./F./X./H./S.` 丢弃并给示例）、可选 `model.py` / `templates/` / 目录内 Logo 资源及 `template.json`（含 `lcad_version`、`model_hash` 与 `probe`）组成；包内两文件是一个单元，`init --from` 时合并进单一 `drawing.actions.jsonl` 并校验无 `--set`/`--scale` 下的 `model_hash`（`undo e0` 拒绝）。
+- **保存前防硬编码自检**：`probe_template` 默认对每个非空且 `min != max` 的参数上下界构建（上限 32 次，超限记入 `skipped`），同时跑多参整体缩放探测 `scale_probes`（`0.75×` / `1.25×`）、旧字面量泄漏检测 `literal_leaks` 与新增布局回归 `layout_regressions`。发现 `failed` / `stale_semantic` / `literal_leaks` 即拒绝保存并给出修复提示；调试可用 `--force-probe-fail` 或 `--no-probe`。
+- **一键换参出图与软范围扩展**：`lcad init <新目录> --from <名>` 支持 `--scale <倍率>`（先等比缩放全部长度参数及其 `min/max/step`，跳过 `unit="deg"` 等非长度参）、`--set 参数=值`（在缩放后覆盖，默认自动放宽超出原 `min/max` 的字面量边界并返回 `relaxed_bounds`；`Param.rule` 仍严格校验；加 `--strict-bounds` 恢复越界报错）、`--png`（同事务出图）、`--ensure-viewer`（静默起 Viewer）与 `--export <目录> [--formats dxf,pdf]`（直接导出 `rev-A`）。所有模板与绘图 CLI 均返回 `lcad_version`。
 - **来源信任度（`trust`）**：`template list` 与 `lcad init` 返回 `trust`（`local` / `builtin` / `external`），当模板来源在当前项目之外或路径不可验证时附警告「模板含可执行 drawing.py，确认后再用」。
-- `--set 参数=值` 可一次给多个，只改 `Param` 的数字字面量默认值；找不到参数会直接失败、不建目录（`lcad check` 仍要过）。
-- **匹配即从模板起步：** 用户的要求与已有项目/用户模板（或内置范例，`lcad init --from <名>`）匹配时，先 `lcad template list` / `init --from` 起步，只改参数与少量标注，**不要从空白重画**；模板不匹配再走重画。
+- **模板复用快车道（匹配即从模板起步）**：用户的要求与已有项目/用户模板（或内置范例，`lcad init --from <名>`）匹配时，直接一条 `lcad init ... --from <名> [--scale ...] [--set ...] --png --ensure-viewer` 起步；`errors=0` 且 `warnings=[]` 时只看 1 张整页 PNG 确认即可 `export`，**不要从空白重画，不要写裁剪脚本或解析 `model.json`**；仅在有报错/告警或肉眼异常时打开实例 `drawing.py` 定点修 1 轮。
 
 
 ## 试改（dry-run，H1）
